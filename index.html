@@ -1,0 +1,298 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BASTA</title>
+<link href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=Nunito:wght@600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#1c47c9;--card:#fffaf0;--ink:#0f1b3d;--key:#ffd23f;--keyd:#b98f0a;--hot:#e5383b;--ok:#2bb673}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--bg);color:white;font:800 16px/1.35 Nunito,system-ui,sans-serif;display:flex;justify-content:center;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#app{width:100%;max-width:560px;padding:18px 14px 30px}
+h1,.card,.go,.key{font-family:"Bowlby One",Impact,sans-serif;font-weight:400}
+h1{font-size:60px;margin:8px 0;letter-spacing:2px;color:var(--key);text-shadow:0 4px 0 #0006}
+h2{font-size:18px;margin:22px 0 8px}h3{font-size:16px;margin:12px 0 6px}p{margin:6px 0}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid white;outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pill{width:42px;height:42px;border-radius:50%;background:#ffffff26;font-weight:800}
+.pill.on{background:var(--key);color:var(--ink)}
+input,select{width:100%;padding:11px 12px;border-radius:10px;border:2px solid #ffffff55;background:#0f1b3d55;margin:4px 0}
+select option{color:#0f1b3d}
+.big{margin-top:22px;width:100%;padding:16px;border-radius:14px;background:var(--ok);font-size:20px;font-weight:800;box-shadow:0 5px 0 #17724a}
+.secondary{padding:10px 15px;border-radius:10px;background:#ffffff26;font-weight:800}
+.sb{display:flex;gap:6px;flex-wrap:wrap}
+.pl{flex:1 1 75px;padding:7px 8px;border-radius:10px;background:#0f1b3d55;text-align:center;font-size:13px}
+.pl b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl span{letter-spacing:2px;font-size:11px}
+.pl.cur{background:var(--key);color:var(--ink)}.pl.out{opacity:.4;text-decoration:line-through}
+.card{background:var(--card);color:var(--ink);margin:18px 6px 8px;padding:22px 16px;border-radius:14px;font-size:26px;text-align:center;transform:rotate(-1.5deg);box-shadow:0 6px 0 #0f1b3d66}
+.go{display:block;margin:14px auto;width:150px;height:150px;border-radius:50%;background:var(--ok);font-size:30px;line-height:1.1;box-shadow:0 8px 0 #0f1b3d88;padding:10px}
+.go.run{background:white;color:var(--ink);font-size:64px}.go.hot{background:var(--hot);color:white}
+.swap{display:block;margin:0 auto;padding:9px 18px;border-radius:999px;background:#ffffff26;font-weight:800}
+.x{background:none;font-size:18px;color:white;padding:0 4px}
+label{display:block;margin-top:9px}
+.msg{text-align:center;min-height:44px;margin:12px 0}
+.keys{display:grid;grid-template-columns:repeat(9,1fr);gap:6px}
+.key{aspect-ratio:1;border-radius:8px;background:var(--key);color:var(--ink);font-size:18px;box-shadow:0 4px 0 var(--keyd);padding:0}
+.key.used{transform:translateY(4px);box-shadow:none;opacity:.35}
+.list{margin:12px 0;padding:0;list-style:none}
+.list li{padding:9px 12px;border-radius:10px;background:#0f1b3d55;margin:6px 0;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.list li span:first-child{overflow-wrap:anywhere}
+.help{font-size:13px;opacity:.85;margin-top:7px}
+.panel{background:#0f1b3d44;border-radius:14px;padding:12px;margin:12px 0}
+.statgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stat{background:#0f1b3d55;padding:12px 5px;border-radius:10px;text-align:center}
+.stat strong{display:block;font-size:24px;color:var(--key)}
+.stat small{font-size:11px}
+.muted{opacity:.75;font-size:13px}
+.topline{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.notice{padding:10px 12px;background:#ffffff20;border:1px solid #ffffff55;border-radius:10px;margin:10px 0;text-align:center}
+.editbox{display:flex;gap:6px;align-items:center;flex:1;min-width:0}
+.editbox input{min-width:0;flex:1}
+@media(max-width:380px){h1{font-size:52px}.keys{gap:5px}.key{font-size:15px}.card{font-size:23px}.go{width:135px;height:135px}}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+const $=s=>document.querySelector(s);
+const L=[..."ABCDEFGHIJKLMNÑOPQRSTUVWXYZ"];
+const C=[
+"Un héroe o villano","Una parte del cuerpo","Un juguete","Una bebida","Algo de metal","Un presidente","Un animal","Una fruta o verdura","Una profesión","Un país o ciudad","Una película","Algo de la cocina","Un deporte","Un instrumento musical","Un nombre de mujer","Un nombre de hombre","Algo de color rojo","Una marca","Algo que se usa puesto","Un medio de transporte","Un cantante o banda","Algo que da miedo","Una comida","Una palabra que contenga la letra L","Algo de la escuela","Una serie o dibujo animado","Una planta o flor","Algo que se ve en la playa","Un animal de la selva","Un animal marino","Un ave","Un insecto","Una mascota","Un postre","Un plato típico","Una golosina","Una fruta","Una verdura","Un condimento","Algo que se toma caliente","Algo frío","Un helado","Una pizza o empanada","Algo que se come en el desayuno","Un río o lago","Una montaña","Un país de Europa","Un país de América","Una capital","Un idioma","Un continente o isla","Algo del espacio","Un planeta o estrella","Un fenómeno del clima","Una estación o mes","Un día festivo","Algo de Navidad","Algo de un cumpleaños","Algo que hay en el baño","Algo que hay en el dormitorio","Algo que hay en el living","Algo que hay en el jardín","Un mueble","Un electrodoméstico","Una herramienta","Algo de plástico","Algo de madera","Algo de vidrio","Algo que vuela","Algo que tiene ruedas","Algo que tiene botones","Algo que tiene pantalla","Algo redondo","Algo pegajoso","Algo que hace ruido","Algo que huele bien","Algo que huele mal","Algo peligroso","Algo caro","Algo barato","Algo que se rompe","Algo que se pierde fácil","Algo que se lleva en la mochila","Algo que hay en un supermercado","Algo que hay en un hospital","Algo que hay en un circo","Algo que hay en una fiesta","Algo que hay en un zoológico","Algo que hay en la oficina","Un lugar para visitar","Un lugar para comer","Una tienda o negocio","Un oficio","Un personaje de cuento","Un superhéroe","Un dinosaurio o animal extinto","Un monstruo o criatura fantástica","Un actor o actriz","Un futbolista","Un deportista","Un escritor","Un científico","Un artista o pintor","Un personaje histórico","Un personaje de videojuego","Un videojuego","Una red social o app","Un libro","Una canción","Un género musical","Una danza o baile","Un instrumento de cuerda","Un juego de mesa","Un juego de patio","Un equipo de fútbol","Una prenda de vestir","Un calzado","Un accesorio","Una joya","Un color","Una forma geométrica","Un número escrito con letras","Una emoción","Una excusa para llegar tarde","Algo que da sueño","Algo que da risa","Algo que da vergüenza","Una razón para festejar","Un regalo","Un viaje","Una enfermedad o síntoma leve","Una materia escolar","Un útil escolar","Un verbo","Un adjetivo","Un sinónimo de rápido","Una palabra corta de 4 letras","Una palabra que termine en A","Una palabra que termine en O","Una palabra con doble R","Un apellido","Un nombre que sirva para perro","Un sobrenombre","Algo que se dice en voz baja","Algo que dice una madre","Algo de un mago","Algo de un pirata","Algo de un astronauta","Algo de un cocinero","Algo de un doctor","Algo de un bombero","Algo del campo","Algo de la ciudad"
+];
+
+function loadJSON(key,fallback){
+ try{const v=JSON.parse(localStorage.getItem(key)||"null");return v===null?fallback:v}catch(e){return fallback}
+}
+const saved=loadJSON("basta",{});
+let cu=Array.isArray(saved.cu)?saved.cu:[];
+let only=!!saved.only;
+let seconds=[5,10,15,20].includes(saved.seconds)?saved.seconds:10;
+let botEnabled=!!saved.botEnabled;
+let botLevel=["facil","medio","dificil"].includes(saved.botLevel)?saved.botLevel:"medio";
+let gameType=["clasico","puntos","rondas"].includes(saved.gameType)?saved.gameType:"clasico";
+let sound=saved.sound!==false,vibration=saved.vibration!==false;
+let history=loadJSON("bastaHistory",[]);
+let stats=loadJSON("bastaStats",{played:0,wins:0});
+if(!Array.isArray(history))history=[];
+if(!stats||typeof stats!=="object")stats={played:0,wins:0};
+
+let mode="setup",np=2,nm=[],P=[],cur=0,start=-1;
+let t=10,iv=0,run=false,used=new Set(),deck=[],card="",msg="",W=null;
+let botGoal=0,botDone=0,botTimer=0,roundNumber=0;
+let matchSaved=false,editingCat=-1,notice="",confirmClear=false;
+
+const E=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const sv=()=>{try{localStorage.setItem("basta",JSON.stringify({cu,only,seconds,botEnabled,botLevel,gameType,sound,vibration}))}catch(e){}};
+
+function saveHistory(winner){
+ if(matchSaved)return;
+ matchSaved=true;stats.played++;
+ if(!winner.bot)stats.wins++;
+ history.unshift({date:new Date().toLocaleDateString("es-AR"),winner:winner.n,bot:winner.bot,type:gameType});
+ history=history.slice(0,15);
+ try{localStorage.setItem("bastaHistory",JSON.stringify(history));localStorage.setItem("bastaStats",JSON.stringify(stats))}catch(e){}
+}
+function beep(freq,duration=.08){
+ if(!sound)return;
+ try{const a=window._a||(window._a=new (window.AudioContext||window.webkitAudioContext)());if(a.state==="suspended")a.resume();const o=a.createOscillator(),g=a.createGain();o.frequency.value=freq;g.gain.value=.045;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+duration)}catch(e){}
+}
+function buzz(pattern=40){if(!vibration)return;try{if(navigator.vibrate)navigator.vibrate(pattern)}catch(e){}}
+
+function R(){
+ const a=$("#app");
+ if(mode==="setup"){
+  a.innerHTML=`
+  <div class=topline><h1>BASTA</h1><button class=secondary id=statsBtn>🏆 Estadísticas</button></div>
+  <p>¡Pensá rápido! Decí una palabra de la categoría y tocá su letra antes de que termine el tiempo.</p>
+  ${notice?`<div class=notice>${E(notice)}</div>`:""}
+  <h2>¿Cuántos jugadores humanos?</h2>
+  <div class=row>${[1,2,3,4,5,6,7,8].map(n=>`<button class="pill ${n===np?"on":""}" data-n="${n}">${n}</button>`).join("")}</div>
+  <h2>Nombres</h2>
+  ${Array.from({length:np},(_,i)=>`<input data-i="${i}" maxlength="14" placeholder="Jugador ${i+1}" value="${E(nm[i]||"")}">`).join("")}
+  <h2>Modo de juego</h2>
+  <select id=gameType>
+   <option value=clasico ${gameType==="clasico"?"selected":""}>🏆 Clásico — primero en ganar 3 rondas</option>
+   <option value=puntos ${gameType==="puntos"?"selected":""}>⭐ Por puntos — primero en llegar a 20</option>
+   <option value=rondas ${gameType==="rondas"?"selected":""}>🎯 Por rondas — 5 rondas en total</option>
+  </select>
+  <h2>Tiempo por turno</h2>
+  <div class=row>${[5,10,15,20].map(n=>`<button class="pill ${seconds===n?"on":""}" data-sec="${n}">${n}s</button>`).join("")}</div>
+  <h2>Jugar contra la máquina</h2>
+  <label><input type=checkbox id=bot ${botEnabled?"checked":""} style="width:auto"> Incluir un bot 🤖</label>
+  ${botEnabled?`<label>Dificultad</label><select id=botLevel><option value=facil ${botLevel==="facil"?"selected":""}>Fácil — 5 respuestas objetivo</option><option value=medio ${botLevel==="medio"?"selected":""}>Media — 5 a 7 respuestas objetivo</option><option value=dificil ${botLevel==="dificil"?"selected":""}>Difícil — 7 a 10 respuestas objetivo</option></select>`:""}
+  <h2>Sonido y vibración</h2>
+  <div class=panel><label><input type=checkbox id=sound ${sound?"checked":""} style="width:auto"> Activar sonidos</label><label><input type=checkbox id=vibration ${vibration?"checked":""} style="width:auto"> Activar vibración (si el dispositivo la admite)</label></div>
+  <h2>Tus categorías</h2>
+  <div class=row><input id=ci maxlength=60 placeholder="Ej: Algo que hay en la playa" style="flex:1;width:auto;min-width:0"><button class=secondary id=cadd>Agregar</button></div>
+  <ul class=list>
+  ${cu.map((c,i)=>`<li>${editingCat===i?`
+   <div class=editbox><input id=editInput maxlength=60 value="${E(c)}"><button class=secondary data-save="${i}">Guardar</button><button class=secondary id=cancelEdit>Cancelar</button></div>
+   `:`<span>${E(c)}</span><span><button class=x data-edit="${i}" aria-label="Editar categoría">✏️</button><button class=x data-x="${i}" aria-label="Eliminar categoría">✕</button></span>`}</li>`).join("")}
+  </ul>
+  ${cu.length?`<label><input type=checkbox id=only ${only?"checked":""} style="width:auto"> Usar solo mis categorías</label>`:""}
+  <button class=big id=play>Empezar partida</button>
+  <p class=muted>Las configuraciones, categorías e historial se guardan en este dispositivo.</p>`;
+ }else if(mode==="stats"){
+  a.innerHTML=`
+  <div class=topline><h1>ESTADÍSTICAS</h1><button class=secondary id=back>Volver</button></div>
+  <div class=statgrid><div class=stat><strong>${stats.played||0}</strong><small>Partidas</small></div><div class=stat><strong>${stats.wins||0}</strong><small>Victorias</small></div><div class=stat><strong>${stats.played?Math.round((stats.wins/stats.played)*100):0}%</strong><small>Porcentaje de victorias</small></div></div>
+  <h2>Últimas partidas</h2>
+  ${history.length?`<ul class=list>${history.map(h=>`<li><span>${h.bot?"🤖 ":""}${E(h.winner)}</span><span>${E(h.date)}</span></li>`).join("")}</ul>`:`<p>Todavía no hay partidas registradas.</p>`}
+  ${confirmClear?`<div class=panel><p>¿Seguro que querés borrar el historial y todas las estadísticas?</p><div class=row><button class=secondary id=confirmClear> Sí, borrar </button><button class=secondary id=cancelClear>Cancelar</button></div></div>`:`<button class=secondary id=clearStats>🗑️ Borrar historial y estadísticas</button>`}`;
+ }else if(mode==="end"){
+  const ranking=[...P].sort((x,y)=>y.points-x.points||y.s-x.s);
+  a.innerHTML=`<h1>¡${E(W.n)}!</h1><p>¡Ganó la partida!</p><ul class=list>${ranking.map(p=>`<li><span>${p.bot?"🤖 ":""}${E(p.n)}</span><span>${p.points} pts · ${p.s} rondas</span></li>`).join("")}</ul><button class=big id=again>Jugar de nuevo</button><button class=secondary id=statsBtn style="width:100%;margin-top:12px">Ver estadísticas</button>`;
+ }else{
+  const lbl=mode==="round"?"Siguiente ronda":run?Math.ceil(t):"Empezar";
+  a.innerHTML=`<div class=sb>${P.map((p,i)=>`<div class="pl ${p.out?"out":""} ${run&&i===cur?"cur":""}"><b>${p.bot?"🤖 ":""}${E(p.n)}</b><span>${gameType==="puntos"?p.points+" pts":"🏆 "+p.s}</span></div>`).join("")}</div>
+  <div class=card>${E(card)}</div>
+  ${botEnabled?`<p style="text-align:center;font-size:13px">🤖 Bot: ${botDone} / ${botGoal} respuestas objetivo</p>`:""}
+  ${gameType==="rondas"?`<p class=muted style="text-align:center">Ronda ${roundNumber} de 5</p>`:""}
+  <button id=go class="go ${run?"run":""} ${run&&t<=3?"hot":""}">${lbl}</button>
+  ${mode==="game"&&!run?`<button class=swap id=swap>Cambiar categoría</button>`:""}
+  <p class=msg aria-live=polite>${E(msg)}</p>
+  <div class=keys>${L.map(l=>`<button class="key ${used.has(l)?"used":""}" data-l="${l}">${l}</button>`).join("")}</div>`;
+ }
+}
+
+function newGame(){
+ P=Array.from({length:np},(_,i)=>({n:(nm[i]||"").trim()||"Jugador "+(i+1),s:0,points:0,out:0,bot:false}));
+ if(botEnabled)P.push({n:"Bot",s:0,points:0,out:0,bot:true});
+ start=-1;deck=[];roundNumber=0;matchSaved=false;newRound();
+}
+function nextCard(){
+ const source=only&&cu.length?cu:[...C,...cu];
+ if(!deck.length)deck=[...source].sort(()=>Math.random()-.5);
+ card=deck.pop();
+}
+function newRound(){
+ clearInterval(iv);clearTimeout(botTimer);nextCard();P.forEach(p=>p.out=0);used.clear();botDone=0;
+ if(botEnabled)botGoal=botLevel==="facil"?5:botLevel==="medio"?5+Math.floor(Math.random()*3):7+Math.floor(Math.random()*4);else botGoal=0;
+ roundNumber++;start=(start+1)%P.length;cur=start;mode="game";run=false;msg=`Empieza ${P[cur].n}. ¡Preparados!`;R();
+}
+function step(){
+ let attempts=0;
+ do{cur=(cur+1)%P.length;attempts++}while(P[cur].out&&attempts<=P.length);
+}
+function tick(){
+ const g=$("#go");if(!g)return;
+ g.textContent=Math.ceil(t);g.classList.toggle("hot",t<=3);
+}
+function beginTurn(pre=""){
+ clearInterval(iv);clearTimeout(botTimer);run=true;t=seconds;
+ msg=(pre?pre+" ":"")+`Turno de ${P[cur].n}: ¡decí una palabra y tocá su letra!`;R();
+ let last=seconds;
+ iv=setInterval(()=>{
+  t-=.1;const s=Math.ceil(t-.001);
+  if(s!==last&&s>0){last=s;beep(s<=3?880:520,.07);if(s<=3)buzz(25)}
+  if(t<=0)timeout();else tick();
+ },100);
+ if(P[cur].bot)botTimer=setTimeout(botPlay,1500+Math.random()*2000);
+}
+function botPlay(){
+ if(!run||!P[cur].bot)return;
+ let fail=false;
+ if(botDone>=botGoal){const extra=botDone-botGoal;const base={facil:.35,medio:.25,dificil:.15}[botLevel]||.25;fail=Math.random()<Math.min(.85,base+extra*.15)}
+ if(fail){botTimer=setTimeout(()=>{if(run&&P[cur].bot)timeout()},Math.min(8500,seconds*700));return}
+ let available=L.filter(l=>!used.has(l));if(!available.length){used.clear();available=[...L]}
+ const letter=available[Math.floor(Math.random()*available.length)];
+ botDone++;beep(700,.12);press(letter,`🤖 El bot eligió la letra ${letter}.`);
+}
+function press(l,pre=""){
+ if(!run||used.has(l))return;
+ clearTimeout(botTimer);used.add(l);if(gameType==="puntos")P[cur].points++;
+ beep(650,.08);buzz(25);if(used.size===L.length)used.clear();
+ step();beginTurn(pre);
+}
+function timeout(){
+ clearInterval(iv);clearTimeout(botTimer);run=false;beep(150,.35);buzz([100,60,100]);
+ const eliminated=P[cur];eliminated.out=1;const left=P.filter(p=>!p.out);
+ if(left.length===1)finishRound(left[0],eliminated);
+ else{step();beginTurn(`${eliminated.n} se quedó sin tiempo y queda fuera.`)}
+}
+function finishRound(winner,eliminated){
+ clearInterval(iv);clearTimeout(botTimer);run=false;winner.s++;if(gameType==="puntos")winner.points+=3;
+ beep(950,.25);buzz([60,50,120]);msg=`${eliminated.n} quedó fuera. ¡${winner.n} gana la ronda!`;
+ let matchWinner=null;
+ if(gameType==="clasico"&&winner.s>=3)matchWinner=winner;
+ if(gameType==="puntos"&&winner.points>=20)matchWinner=winner;
+ if(gameType==="rondas"&&roundNumber>=5){
+  const max=Math.max(...P.map(p=>p.s));const leaders=P.filter(p=>p.s===max);
+  if(leaders.length===1)matchWinner=leaders[0];
+  else{leaders.sort((a,b)=>b.points-a.points);matchWinner=leaders[0]}
+ }
+ if(matchWinner){W=matchWinner;saveHistory(W);mode="end"}else{mode="round"}
+ R();
+}
+function addCat(){
+ const v=$("#ci").value.trim();
+ if(!v){notice="Escribí una categoría antes de agregarla.";R();return}
+ if(cu.some(c=>c.toLowerCase()===v.toLowerCase())){notice="Esa categoría ya existe.";R();return}
+ cu.push(v);notice="Categoría agregada.";sv();R();
+}
+function editCat(i){
+ editingCat=i;notice="";R();
+ const input=$("#editInput");if(input){input.focus();input.select()}
+}
+function saveCat(i){
+ const input=$("#editInput");const clean=input?input.value.trim():"";
+ if(!clean){notice="La categoría no puede quedar vacía.";R();editingCat=i;return}
+ if(cu.some((c,j)=>j!==i&&c.toLowerCase()===clean.toLowerCase())){notice="Esa categoría ya existe.";R();editingCat=i;return}
+ cu[i]=clean;editingCat=-1;notice="Categoría actualizada.";sv();R();
+}
+function clearGameTimers(){clearInterval(iv);clearTimeout(botTimer);run=false}
+
+$("#app").onclick=e=>{
+ const b=e.target.closest("button");if(!b)return;
+ if(b.id==="cadd")addCat();
+ else if(b.dataset.edit!==undefined)editCat(+b.dataset.edit);
+ else if(b.dataset.save!==undefined)saveCat(+b.dataset.save);
+ else if(b.id==="cancelEdit"){editingCat=-1;notice="";R()}
+ else if(b.dataset.x!==undefined){cu.splice(+b.dataset.x,1);if(editingCat===+b.dataset.x)editingCat=-1;sv();R()}
+ else if(b.dataset.n!==undefined){np=+b.dataset.n;if(np===1)botEnabled=true;notice="";R()}
+ else if(b.dataset.sec!==undefined){seconds=+b.dataset.sec;sv();R()}
+ else if(b.id==="play"){
+  if(np===1&&!botEnabled){notice="Activá el bot para jugar con una sola persona.";R();return}
+  if(only&&!cu.length){notice="Agregá al menos una categoría propia o desactivá esa opción.";R();return}
+  notice="";sv();newGame();
+ }
+ else if(b.id==="swap"&&!run&&mode==="game"){nextCard();R()}
+ else if(b.id==="again"){clearGameTimers();mode="setup";notice="";R()}
+ else if(b.id==="go"){if(mode==="round")newRound();else if(!run)beginTurn()}
+ else if(b.dataset.l&&run&&!P[cur].bot)press(b.dataset.l)
+ else if(b.id==="statsBtn"){mode="stats";confirmClear=false;R()}
+ else if(b.id==="back"){mode="setup";R()}
+ else if(b.id==="clearStats"){confirmClear=true;R()}
+ else if(b.id==="cancelClear"){confirmClear=false;R()}
+ else if(b.id==="confirmClear"){
+  history=[];stats={played:0,wins:0};confirmClear=false;
+  try{localStorage.removeItem("bastaHistory");localStorage.removeItem("bastaStats")}catch(err){}
+  R();
+ }
+};
+$("#app").oninput=e=>{
+ if(e.target.dataset.i!==undefined)nm[+e.target.dataset.i]=e.target.value;
+};
+$("#app").onkeydown=e=>{
+ if(e.key==="Enter"&&e.target.id==="ci"){e.preventDefault();addCat()}
+ if(e.key==="Enter"&&e.target.id==="editInput"){e.preventDefault();saveCat(editingCat)}
+ if(e.key==="Escape"&&e.target.id==="editInput"){editingCat=-1;notice="";R()}
+};
+$("#app").onchange=e=>{
+ const el=e.target;
+ if(el.id==="only"){only=el.checked;sv()}
+ if(el.id==="bot"){botEnabled=el.checked;if(!botEnabled&&np===1)np=2;sv();R()}
+ if(el.id==="botLevel"){botLevel=el.value;sv()}
+ if(el.id==="gameType"){gameType=el.value;sv()}
+ if(el.id==="sound"){sound=el.checked;sv();if(sound)beep(650,.1)}
+ if(el.id==="vibration"){vibration=el.checked;sv();if(vibration)buzz(40)}
+};
+R();
+</script>
+</body>
+</html>

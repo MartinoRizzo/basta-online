@@ -1,0 +1,207 @@
+import { db, conectarFirebase } from './firebase.js';
+import {
+  ref, get, set, update, onValue, runTransaction, onDisconnect, remove
+} from 'firebase/database';
+
+const $ = (s) => document.querySelector(s);
+const letters = [...'ABCDEFGHIJKLMNÑOPQRSTUVWXYZ'];
+const defaultCategories = [
+  'Un animal','Una comida','Un país o ciudad','Una profesión','Una película','Una marca',
+  'Un nombre de mujer','Un nombre de hombre','Un deporte','Una fruta o verdura','Algo de la escuela',
+  'Un objeto de la cocina','Un cantante o banda','Un personaje famoso','Algo que da miedo'
+];
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const codeChars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+let app, uid = null, playerName = 'Jugador', roomCode = null, roomData = null;
+let unsubscribe = null, timer = null, screen = 'menu', localMessage = '', busy = false;
+
+function makeCode(){ let out=''; for(let i=0;i<6;i++) out += codeChars[Math.floor(Math.random()*codeChars.length)]; return out; }
+function showMessage(msg){ localMessage = msg; render(); }
+function stopListening(){ if(unsubscribe){unsubscribe();unsubscribe=null;} if(timer){clearInterval(timer);timer=null;} }
+function roomRef(){ return ref(db, `rooms/${roomCode}`); }
+function getLocalSettings(){
+  let saved={}; try{saved=JSON.parse(localStorage.getItem('basta')||'{}')||{};}catch{}
+  const own=Array.isArray(saved.cu)?saved.cu:[];
+  const cats=saved.only&&own.length?own:[...defaultCategories,...own];
+  return { seconds:[5,10,15,20].includes(saved.seconds)?saved.seconds:10,
+    gameType:['clasico','puntos','rondas'].includes(saved.gameType)?saved.gameType:'clasico',
+    categories:cats.length?cats:defaultCategories };
+}
+async function ensureAuth(){ if(!uid){const user=await conectarFirebase();uid=user.uid;} return uid; }
+function attachRoomListener(){
+  stopListening();
+  unsubscribe=onValue(roomRef(), snap=>{
+    roomData=snap.val();
+    if(!roomData){stopListening();roomCode=null;screen='menu';localMessage='La sala ya no existe.';render();return;}
+    screen=roomData.status==='lobby'?'lobby':roomData.status==='playing'?'playing':roomData.status==='finished'?'finished':'lobby';
+    render();
+  }, err=>showMessage('No se pudo leer la sala: '+err.message));
+  timer=setInterval(checkTurnTimeout,350);
+}
+async function createRoom(){
+  if(busy)return; busy=true; render();
+  try{
+    await ensureAuth();
+    const settings=getLocalSettings();
+    let code, created=false;
+    for(let i=0;i<8&&!created;i++){
+      code=makeCode();
+      const r=ref(db,`rooms/${code}`);
+      const result=await runTransaction(r,current=>{
+        if(current!==null)return;
+        return {hostUid:uid,status:'lobby',createdAt:Date.now(),settings,
+          players:{[uid]:{uid,name:playerName,connected:true,joinedAt:Date.now(),points:0,wins:0,eliminated:false}},
+          game:null};
+      },{applyLocally:false});
+      created=result.committed;
+    }
+    if(!created)throw new Error('No se pudo generar un código. Probá otra vez.');
+    roomCode=code;screen='lobby';localMessage='Sala creada. Compartí el código con tus amigos.';
+    await onDisconnect(ref(db,`rooms/${code}/players/${uid}/connected`)).set(false);
+    attachRoomListener();
+  }catch(e){showMessage('Error al crear la sala: '+e.message);}finally{busy=false;render();}
+}
+async function joinRoom(){
+  const input=$('#online-code'); const code=(input?.value||'').trim().toUpperCase();
+  if(!/^[A-HJ-NP-Z2-9]{6}$/.test(code)){showMessage('Ingresá un código válido de 6 caracteres.');return;}
+  if(busy)return;busy=true;render();
+  try{
+    await ensureAuth();
+    const r=ref(db,`rooms/${code}`);
+    const result=await runTransaction(r,current=>{
+      if(!current||current.status!=='lobby')return;
+      current.players=current.players||{};
+      if(current.players[uid]){current.players[uid].connected=true;current.players[uid].name=playerName;return current;}
+      if(Object.keys(current.players).length>=8)return;
+      current.players[uid]={uid,name:playerName,connected:true,joinedAt:Date.now(),points:0,wins:0,eliminated:false};
+      return current;
+    });
+    if(!result.committed)throw new Error('La sala no existe, ya empezó o está completa (máximo 8 jugadores).');
+    roomCode=code;screen='lobby';localMessage='Te uniste a la sala.';
+    await onDisconnect(ref(db,`rooms/${code}/players/${uid}/connected`)).set(false);
+    await update(ref(db,`rooms/${code}/players/${uid}`),{connected:true,name:playerName});
+    attachRoomListener();
+  }catch(e){showMessage('No se pudo entrar: '+e.message);}finally{busy=false;render();}
+}
+function sortedPlayers(data=roomData){return Object.values(data?.players||{}).sort((a,b)=>(a.joinedAt||0)-(b.joinedAt||0));}
+function activePlayers(game){return (game.order||[]).filter(id=>game.players?.[id]&&!game.players[id].eliminated);}
+async function startOnlineGame(){
+  if(!roomData||roomData.hostUid!==uid)return;
+  const ids=sortedPlayers().map(p=>p.uid);
+  if(ids.length<2){showMessage('Necesitan al menos 2 jugadores para empezar.');return;}
+  const s=roomData.settings||getLocalSettings();
+  const first=ids[0];
+  const game={round:1,turnIndex:0,currentUid:first,turnId:1,used:[],category:s.categories[Math.floor(Math.random()*s.categories.length)],
+    deadline:Date.now()+Number(s.seconds||10)*1000,seconds:Number(s.seconds||10),gameType:s.gameType||'clasico',
+    order:ids,players:{},status:'playing',roundWins:{},message:'¡Comienza la partida!'};
+  ids.forEach(id=>{const p=roomData.players[id];game.players[id]={name:p.name,points:0,wins:0,eliminated:false};});
+  await update(roomRef(),{status:'playing',game});
+}
+async function advanceLetter(letter){
+  if(!roomData?.game||busy)return;
+  busy=true;
+  try{
+    const gref=ref(db,`rooms/${roomCode}/game`);
+    await runTransaction(gref,g=>{
+      if(!g||g.status!=='playing'||g.currentUid!==uid||g.deadline<Date.now()||(g.used||[]).includes(letter))return;
+      g.used=[...(g.used||[]),letter];
+      if(g.gameType==='puntos')g.players[uid].points=(g.players[uid].points||0)+1;
+      let active=activePlayers(g); if(!active.length)return g;
+      let idx=active.indexOf(uid); let next=active[(idx+1)%active.length];
+      if((g.used||[]).length>=letters.length)g.used=[];
+      g.currentUid=next;g.turnId=(g.turnId||0)+1;g.deadline=Date.now()+g.seconds*1000;
+      g.message=`${g.players[uid].name} eligió ${letter}.`;
+      return g;
+    });
+  }catch(e){showMessage('No se pudo registrar la letra: '+e.message);}finally{busy=false;}
+}
+async function checkTurnTimeout(){
+  const g=roomData?.game;
+  if(!g||g.status!=='playing'||!g.deadline||Date.now()<g.deadline)return;
+  const turnId=g.turnId, expiredUid=g.currentUid;
+  await runTransaction(ref(db,`rooms/${roomCode}/game`),current=>{
+    if(!current||current.status!=='playing'||current.turnId!==turnId||current.currentUid!==expiredUid||Date.now()<current.deadline)return;
+    if(current.players?.[expiredUid])current.players[expiredUid].eliminated=true;
+    const active=activePlayers(current);
+    current.message=`${current.players?.[expiredUid]?.name||'Un jugador'} se quedó sin tiempo.`;
+    if(active.length<=1){
+      current.status='roundEnd';current.winnerUid=active[0]||null;
+      if(active[0])current.players[active[0]].wins=(current.players[active[0]].wins||0)+1;
+    }else{
+      const oldIndex=current.order.indexOf(expiredUid);
+      let next=null;
+      for(let i=1;i<=current.order.length;i++){const candidate=current.order[(oldIndex+i)%current.order.length];if(active.includes(candidate)){next=candidate;break;}}
+      current.currentUid=next;current.turnId=(current.turnId||0)+1;current.deadline=Date.now()+current.seconds*1000;
+    }
+    return current;
+  });
+}
+async function nextOnlineRound(){
+  if(!roomData||roomData.hostUid!==uid||!roomData.game)return;
+  const g=roomData.game; const players={...g.players};
+  Object.values(players).forEach(p=>p.eliminated=false);
+  const ids=g.order.filter(id=>roomData.players?.[id]);
+  const round=(g.round||1)+1;
+  const category=(roomData.settings?.categories||defaultCategories)[Math.floor(Math.random()*(roomData.settings?.categories||defaultCategories).length)];
+  await update(ref(db,`rooms/${roomCode}/game`),{round,players,currentUid:ids[0],turnIndex:0,turnId:(g.turnId||0)+1,used:[],category,deadline:Date.now()+g.seconds*1000,status:'playing',winnerUid:null,message:`Comienza la ronda ${round}.`});
+}
+async function closeRoom(){if(roomData?.hostUid===uid){await remove(roomRef());}leaveRoom();}
+function leaveRoom(){stopListening();roomCode=null;roomData=null;screen='menu';localMessage='';render();}
+function render(){
+  if(!app)return;
+  if(screen==='menu'){
+    app.innerHTML=`<div class="topline"><h1>BASTA</h1><button class="secondary" id="online-exit">Volver</button></div>
+      <div class="panel"><h2>🌐 Jugar online</h2><p>Creá una sala o entrá con el código de un amigo. Hasta 8 jugadores.</p>
+      <label>Tu nombre</label><input id="online-name" maxlength="14" value="${esc(playerName)}" placeholder="Tu nombre">
+      <button class="big" id="online-create" ${busy?'disabled':''}>Crear sala</button>
+      <h2>Unirse a una sala</h2><input id="online-code" maxlength="6" placeholder="CÓDIGO DE 6 LETRAS" style="text-transform:uppercase;letter-spacing:4px;text-align:center">
+      <button class="secondary" id="online-join" style="width:100%;margin-top:8px" ${busy?'disabled':''}>Entrar a la sala</button></div>
+      ${localMessage?`<div class="notice">${esc(localMessage)}</div>`:''}<p class="muted">La partida online necesita conexión a internet.</p>`;
+  }else if(screen==='lobby'){
+    const players=sortedPlayers();const host=roomData?.hostUid===uid;
+    app.innerHTML=`<div class="topline"><h1>BASTA</h1><button class="secondary" id="online-leave">Salir</button></div>
+      <div class="panel" style="text-align:center"><p>CÓDIGO DE LA SALA</p><h1 style="font-size:48px;letter-spacing:7px">${esc(roomCode)}</h1><button class="secondary" id="online-copy">Copiar código</button></div>
+      <h2>Jugadores (${players.length}/8)</h2><ul class="list">${players.map(p=>`<li><span>${esc(p.name)} ${p.uid===roomData.hostUid?'👑':''} ${p.uid===uid?'(vos)':''}</span><span>${p.connected?'🟢 Conectado':'⚪ Desconectado'}</span></li>`).join('')}</ul>
+      <div class="panel"><p>${host?'Sos el anfitrión.':'Esperando a que el anfitrión inicie la partida.'}</p><p>Modo: ${esc(roomData.settings?.gameType||'clásico')} · Turno: ${roomData.settings?.seconds||10}s</p>
+      ${host?`<button class="big" id="online-start" ${players.length<2?'disabled':''}>Empezar partida</button>`:''}</div>
+      ${localMessage?`<div class="notice">${esc(localMessage)}</div>`:''}`;
+  }else if(screen==='playing'||screen==='finished'){
+    const g=roomData?.game||{};const players=sortedPlayers();const current=g.players?.[g.currentUid];const mine=g.currentUid===uid;const remain=Math.max(0,Math.ceil((g.deadline-Date.now())/1000));
+    const roundEnd=g.status==='roundEnd';
+    const ranking=(g.order||[]).map(id=>({id,...(g.players?.[id]||{})})).sort((a,b)=>(b.points||0)-(a.points||0)||(b.wins||0)-(a.wins||0));
+    app.innerHTML=`<div class="topline"><h1>BASTA</h1><button class="secondary" id="online-leave">Salir</button></div>
+      <div class="sb">${players.map(p=>{const gp=g.players?.[p.uid]||{};return `<div class="pl ${gp.eliminated?'out':''} ${p.uid===g.currentUid?'cur':''}"><b>${esc(p.name)}</b><span>${gp.points||0} pts · 🏆 ${gp.wins||0}</span></div>`}).join('')}</div>
+      <p class="muted" style="text-align:center">Ronda ${g.round||1} · ${esc(g.gameType||'clásico')}</p>
+      <div class="card">${esc(g.category||'Categoría')}</div>
+      <button class="go run ${remain<=3?'hot':''}" style="font-size:56px">${roundEnd?'🏁':remain}</button>
+      <p class="msg">${roundEnd?`¡${esc(g.players?.[g.winnerUid]?.name||'Nadie')} gana la ronda!`:mine?'¡Tu turno! Decí una palabra y tocá una letra.':`Turno de ${esc(current?.name||'otro jugador')}`}</p>
+      <div class="keys">${letters.map(l=>`<button class="key ${(g.used||[]).includes(l)?'used':''}" data-online-letter="${l}" ${(mine&&!roundEnd&&!(g.used||[]).includes(l))?'':'disabled'}>${l}</button>`).join('')}</div>
+      ${roundEnd?`<div class="panel"><h2>Resultado de la ronda</h2><ul class="list">${ranking.map(p=>`<li><span>${esc(p.name)}</span><span>${p.points||0} pts · ${p.wins||0} rondas</span></li>`).join('')}</ul>${roomData.hostUid===uid?`<button class="big" id="online-next">Siguiente ronda</button>`:''}</div>`:''}
+      ${g.message?`<div class="notice">${esc(g.message)}</div>`:''}`;
+  }
+}
+function attach(){
+  app=document.querySelector('#app');
+  if(!app)return;
+  // El botón se agrega al menú original sin modificar ni reemplazar sus funciones.
+  const inject=()=>{
+    if(!app.querySelector('#online-open')&&app.querySelector('#play')){
+      const b=document.createElement('button');b.className='secondary';b.id='online-open';b.textContent='🌐 Jugar online';b.style.cssText='width:100%;margin-top:10px';
+      app.querySelector('#play').insertAdjacentElement('afterend',b);
+    }
+  };
+  new MutationObserver(inject).observe(app,{childList:true,subtree:true});inject();
+  app.addEventListener('click',async e=>{
+    const b=e.target.closest('button');if(!b)return;
+    if(b.id==='online-open'){screen='menu';localMessage='';render();}
+    else if(b.id==='online-exit'){leaveRoom();}
+    else if(b.id==='online-create'){playerName=($('#online-name')?.value||'').trim()||'Jugador';await createRoom();}
+    else if(b.id==='online-join'){playerName=($('#online-name')?.value||playerName).trim()||'Jugador';await joinRoom();}
+    else if(b.id==='online-copy'){try{await navigator.clipboard.writeText(roomCode);showMessage('Código copiado.');}catch{showMessage('Tu código es '+roomCode);}}
+    else if(b.id==='online-leave'){leaveRoom();}
+    else if(b.id==='online-start'){await startOnlineGame();}
+    else if(b.dataset.onlineLetter){await advanceLetter(b.dataset.onlineLetter);}
+    else if(b.id==='online-next'){await nextOnlineRound();}
+  });
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',attach);else attach();

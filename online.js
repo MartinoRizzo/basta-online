@@ -1,7 +1,6 @@
-
 import { db, conectarFirebase } from './firebase.js';
 import {
-  ref, get, update, onValue, runTransaction, onDisconnect, remove
+  ref, get, update, onValue, runTransaction, onDisconnect, remove, serverTimestamp
 } from 'firebase/database';
 
 const $ = (s) => document.querySelector(s);
@@ -20,17 +19,18 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({
 
 const codeChars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const availableTimes = [5, 10, 15, 20, 30];
+const DEFAULT_TURN_SECONDS = 15;
 
 // Tolerancia para evitar vencimientos por pequeñas diferencias de reloj.
-const TURN_GRACE_MS = 500;
+const TURN_GRACE_MS = 600;
 
 let app, uid = null, playerName = 'Jugador';
 let roomCode = null, roomData = null;
-let unsubscribe = null, timer = null;
+let unsubscribe = null, offsetUnsub = null, timer = null;
 let screen = 'menu', localMessage = '', busy = false;
 let timeoutBusy = false;
 let mainMenuHTML = null;
-let selectedSeconds = 10;
+let selectedSeconds = DEFAULT_TURN_SECONDS;
 let serverTimeOffset = 0;
 
 function makeCode(){
@@ -45,25 +45,51 @@ function serverNow(){
   return Date.now() + serverTimeOffset;
 }
 
+function subscribeServerClock(){
+  if(offsetUnsub) return;
+
+  const offsetRef = ref(db, '.info/serverTimeOffset');
+  offsetUnsub = onValue(offsetRef, snap => {
+    const val = Number(snap.val());
+    if(Number.isFinite(val)){
+      serverTimeOffset = val;
+    }
+  }, err => {
+    console.warn('No se pudo suscribir al reloj del servidor:', err);
+  });
+}
+
 async function syncServerClock(){
+  subscribeServerClock();
   try{
     const snap = await get(ref(db, '.info/serverTimeOffset'));
-    serverTimeOffset = Number(snap.val()) || 0;
+    const val = Number(snap.val());
+    if(Number.isFinite(val)){
+      serverTimeOffset = val;
+    }
   }catch(e){
     console.warn('No se pudo sincronizar el reloj:', e);
   }
 }
 
 function getTurnSeconds(game = roomData?.game){
-  const value = Number(game?.seconds);
-
-  if(availableTimes.includes(value)){
-    return value;
+  const gameSeconds = Number(game?.seconds);
+  if(availableTimes.includes(gameSeconds)){
+    return gameSeconds;
   }
 
   const configured = Number(roomData?.settings?.seconds);
+  if(availableTimes.includes(configured)){
+    return configured;
+  }
 
-  return availableTimes.includes(configured) ? configured : 10;
+  return DEFAULT_TURN_SECONDS;
+}
+
+function getRemainingSeconds(game = roomData?.game){
+  const deadline = Number(game?.deadline);
+  if(!deadline) return getTurnSeconds(game);
+  return Math.max(0, Math.ceil((deadline - serverNow()) / 1000));
 }
 
 function showMessage(msg){
@@ -104,7 +130,7 @@ function getLocalSettings(){
   return {
     seconds: availableTimes.includes(Number(saved.seconds))
       ? Number(saved.seconds)
-      : 10,
+      : DEFAULT_TURN_SECONDS,
     gameType: ['clasico','puntos','rondas'].includes(saved.gameType)
       ? saved.gameType
       : 'clasico',
@@ -119,7 +145,6 @@ async function ensureAuth(){
   }
 
   await syncServerClock();
-
   return uid;
 }
 
@@ -145,16 +170,14 @@ function updateCountdown(){
 
   const g = roomData.game;
   const counter = $('#online-countdown');
+  const goBtn = counter?.closest('button');
 
   if(!counter || g.status !== 'playing') return;
 
-  const remain = Math.max(
-    0,
-    Math.ceil((Number(g.deadline) - serverNow()) / 1000)
-  );
-
+  const remain = getRemainingSeconds(g);
   counter.textContent = remain;
   counter.classList.toggle('hot', remain <= 3);
+  goBtn?.classList.toggle('hot', remain <= 3);
 }
 
 function attachRoomListener(){
@@ -180,13 +203,12 @@ function attachRoomListener(){
       : 'lobby';
 
     render();
-
+    updateCountdown();
   }, err => {
     showMessage('No se pudo leer la sala: ' + err.message);
   });
 
-  // El contador visual se actualiza sin reconstruir toda la pantalla.
-  // Solamente el anfitrión puede procesar los vencimientos.
+  // Actualiza el contador visual cada 200ms y solo el anfitrión verifica vencimientos.
   timer = setInterval(() => {
     if(screen === 'playing'){
       updateCountdown();
@@ -205,17 +227,15 @@ async function createRoom(){
     await ensureAuth();
 
     const settings = getLocalSettings();
-
     settings.seconds = availableTimes.includes(Number(selectedSeconds))
       ? Number(selectedSeconds)
-      : 10;
+      : DEFAULT_TURN_SECONDS;
 
     let code;
     let created = false;
 
     for(let i = 0; i < 8 && !created; i++){
       code = makeCode();
-
       const r = ref(db, `rooms/${code}`);
 
       const result = await runTransaction(r, current => {
@@ -224,7 +244,7 @@ async function createRoom(){
         return {
           hostUid: uid,
           status: 'lobby',
-          createdAt: serverNow(),
+          createdAt: serverTimestamp(),
           settings,
           players: {
             [uid]: {
@@ -257,7 +277,6 @@ async function createRoom(){
     ).set(false);
 
     attachRoomListener();
-
   }catch(e){
     showMessage('Error al crear la sala: ' + e.message);
   }finally{
@@ -352,18 +371,13 @@ async function joinRoom(){
     );
 
     attachRoomListener();
-
   }catch(e){
     console.error('Error al ingresar:', e);
-
     let message = e.message || 'Error desconocido.';
-
     if(e.code === 'PERMISSION_DENIED'){
       message = 'Firebase rechazó la escritura. Revisá las reglas.';
     }
-
     showMessage('No se pudo entrar: ' + message);
-
   }finally{
     busy = false;
     render();
@@ -406,15 +420,16 @@ async function startOnlineGame(){
       if(ids.length < 2) return;
 
       const settings = current.settings || getLocalSettings();
-
       const seconds = availableTimes.includes(Number(settings.seconds))
         ? Number(settings.seconds)
-        : 10;
+        : DEFAULT_TURN_SECONDS;
 
       const categories = Array.isArray(settings.categories) &&
         settings.categories.length
           ? settings.categories
           : defaultCategories;
+
+      const now = serverNow();
 
       const game = {
         round: 1,
@@ -423,7 +438,8 @@ async function startOnlineGame(){
         turnId: 1,
         used: [],
         category: categories[Math.floor(Math.random() * categories.length)],
-        deadline: serverNow() + seconds * 1000,
+        startedAt: now,
+        deadline: now + seconds * 1000,
         seconds,
         gameType: settings.gameType || 'clasico',
         order: ids,
@@ -435,7 +451,6 @@ async function startOnlineGame(){
 
       ids.forEach(id => {
         const p = current.players[id];
-
         game.players[id] = {
           name: p.name,
           points: 0,
@@ -456,7 +471,6 @@ async function startOnlineGame(){
         'No se pudo iniciar. Verificá que haya al menos 2 jugadores y que la sala siga esperando.'
       );
     }
-
   }catch(e){
     showMessage('No se pudo iniciar la partida: ' + e.message);
   }finally{
@@ -474,6 +488,7 @@ async function advanceLetter(letter){
     await ensureAuth();
 
     const gref = ref(db, `rooms/${roomCode}/game`);
+    const nowAtClick = serverNow();
 
     const result = await runTransaction(gref, g => {
       if(
@@ -482,7 +497,7 @@ async function advanceLetter(letter){
         g.currentUid !== uid ||
         g.players?.[uid]?.eliminated ||
         !Number(g.deadline) ||
-        serverNow() > Number(g.deadline) + TURN_GRACE_MS ||
+        nowAtClick > Number(g.deadline) + TURN_GRACE_MS ||
         (g.used || []).includes(letter)
       ){
         return;
@@ -495,7 +510,6 @@ async function advanceLetter(letter){
       }
 
       const active = activePlayers(g);
-
       if(!active.length) return g;
 
       const idx = active.indexOf(uid);
@@ -506,11 +520,12 @@ async function advanceLetter(letter){
       }
 
       const seconds = getTurnSeconds(g);
+      const nextDeadline = serverNow() + seconds * 1000;
 
       g.currentUid = next;
       g.turnId = (g.turnId || 0) + 1;
       g.seconds = seconds;
-      g.deadline = serverNow() + seconds * 1000;
+      g.deadline = nextDeadline;
       g.message = `${g.players[uid].name} eligió ${letter}.`;
 
       return g;
@@ -519,7 +534,6 @@ async function advanceLetter(letter){
     if(!result.committed){
       localMessage = 'No se pudo elegir esa letra. Puede que el turno haya terminado.';
     }
-
   }catch(e){
     showMessage('No se pudo registrar la letra: ' + e.message);
   }finally{
@@ -546,6 +560,7 @@ async function checkTurnTimeout(){
 
   const turnId = g.turnId;
   const expiredUid = g.currentUid;
+  const deadlineSnapshot = Number(g.deadline);
 
   try{
     const result = await runTransaction(
@@ -556,7 +571,7 @@ async function checkTurnTimeout(){
           current.status !== 'playing' ||
           current.turnId !== turnId ||
           current.currentUid !== expiredUid ||
-          !current.deadline ||
+          Number(current.deadline) !== deadlineSnapshot ||
           serverNow() <= Number(current.deadline) + TURN_GRACE_MS
         ){
           return;
@@ -574,12 +589,12 @@ async function checkTurnTimeout(){
         if(active.length <= 1){
           current.status = 'roundEnd';
           current.winnerUid = active[0] || null;
+          current.deadline = null;
 
           if(active[0]){
             current.players[active[0]].wins =
               (current.players[active[0]].wins || 0) + 1;
           }
-
         }else{
           const oldIndex = current.order.indexOf(expiredUid);
           let next = null;
@@ -610,7 +625,6 @@ async function checkTurnTimeout(){
     if(result.committed){
       console.log('Vencimiento procesado:', expiredUid);
     }
-
   }catch(e){
     console.error('Error al controlar el tiempo:', e);
   }finally{
@@ -642,7 +656,6 @@ async function nextOnlineRound(){
         if(!current || current.status !== 'roundEnd') return;
 
         const players = {...current.players};
-
         Object.values(players).forEach(p => {
           p.eliminated = false;
         });
@@ -678,7 +691,6 @@ async function nextOnlineRound(){
     if(!result.committed){
       throw new Error('No se pudo iniciar la siguiente ronda.');
     }
-
   }catch(e){
     showMessage('Error al iniciar la ronda: ' + e.message);
   }finally{
@@ -690,7 +702,6 @@ async function closeRoom(){
   if(roomData?.hostUid === uid){
     await remove(roomRef());
   }
-
   leaveRoom();
 }
 
@@ -791,7 +802,7 @@ function render(){
 
         <p>
           Modo: ${esc(roomData.settings?.gameType || 'clásico')}
-          · Turno: ${roomData.settings?.seconds || 10}s
+          · Turno: ${roomData.settings?.seconds || DEFAULT_TURN_SECONDS}s
         </p>
 
         ${host
@@ -810,10 +821,7 @@ function render(){
     const players = sortedPlayers();
     const current = g.players?.[g.currentUid];
     const mine = g.currentUid === uid;
-    const remain = Math.max(
-      0,
-      Math.ceil((Number(g.deadline) - serverNow()) / 1000)
-    );
+    const remain = getRemainingSeconds(g);
     const roundEnd = g.status === 'roundEnd';
 
     const ranking = (g.order || []).map(id => ({
@@ -845,7 +853,7 @@ function render(){
       </div>
 
       <p class="muted" style="text-align:center">
-        Ronda ${g.round || 1} · ${esc(g.gameType || 'clásico')}
+        Ronda ${g.round || 1} · ${esc(g.gameType || 'clásico')} · ${getTurnSeconds(g)}s/turno
       </p>
 
       <div class="card">${esc(g.category || 'Categoría')}</div>
@@ -901,8 +909,9 @@ function render(){
 
 function attach(){
   app = document.querySelector('#app');
-
   if(!app) return;
+
+  subscribeServerClock();
 
   const inject = () => {
     if(!app.querySelector('#online-open') && app.querySelector('#play')){
@@ -926,12 +935,11 @@ function attach(){
 
   app.addEventListener('click', async e => {
     const b = e.target.closest('button');
-
     if(!b) return;
 
     if(b.id === 'online-open'){
       mainMenuHTML = app.innerHTML;
-      selectedSeconds = getLocalSettings().seconds;
+      selectedSeconds = DEFAULT_TURN_SECONDS;
       screen = 'menu';
       localMessage = '';
       render();
@@ -941,7 +949,7 @@ function attach(){
 
     }else if(b.id === 'online-create'){
       playerName = ($('#online-name')?.value || '').trim() || 'Jugador';
-      selectedSeconds = Number($('#online-seconds')?.value) || 10;
+      selectedSeconds = Number($('#online-seconds')?.value) || DEFAULT_TURN_SECONDS;
       await createRoom();
 
     }else if(b.id === 'online-join'){

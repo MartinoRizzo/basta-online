@@ -1,3 +1,4 @@
+
 import { defineConfig } from 'vite';
 
 export default defineConfig({
@@ -7,9 +8,13 @@ export default defineConfig({
     transformIndexHtml() {
       return [{
         tag: 'script',
-        attrs: { type: 'module', src: '/online.js' },
+        attrs: {
+          type: 'module',
+          src: 'online.js'
+        },
         injectTo: 'body'
       }];
     }
   }]
 });
+

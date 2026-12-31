@@ -1,7 +1,7 @@
 
 import { db, conectarFirebase } from './firebase.js';
 import {
-  ref, get, set, update, onValue, runTransaction, onDisconnect, remove
+  ref, get, update, onValue, runTransaction, onDisconnect, remove
 } from 'firebase/database';
 
 const $ = (s) => document.querySelector(s);
@@ -19,14 +19,14 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({
 }[c]));
 
 const codeChars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const availableTimes = [5, 10, 15, 20, 30];
 
 let app, uid = null, playerName = 'Jugador';
 let roomCode = null, roomData = null;
 let unsubscribe = null, timer = null;
 let screen = 'menu', localMessage = '', busy = false;
-
-// Guarda el menú original para poder restaurarlo al salir del modo online.
 let mainMenuHTML = null;
+let selectedSeconds = 10;
 
 function makeCode(){
   let out = '';
@@ -65,13 +65,12 @@ function getLocalSettings(){
   }catch{}
 
   const own = Array.isArray(saved.cu) ? saved.cu : [];
-
   const cats = saved.only && own.length
     ? own
     : [...defaultCategories, ...own];
 
   return {
-    seconds: [5,10,15,20].includes(saved.seconds) ? saved.seconds : 10,
+    seconds: availableTimes.includes(saved.seconds) ? saved.seconds : 10,
     gameType: ['clasico','puntos','rondas'].includes(saved.gameType)
       ? saved.gameType
       : 'clasico',
@@ -100,11 +99,8 @@ function restoreMainMenu(){
   if(mainMenuHTML !== null){
     app.innerHTML = mainMenuHTML;
     mainMenuHTML = null;
-  }else{
-    // Respaldo si no se pudo guardar el menú original.
-    if(typeof window.R === 'function'){
-      window.R();
-    }
+  }else if(typeof window.R === 'function'){
+    window.R();
   }
 }
 
@@ -123,8 +119,10 @@ function attachRoomListener(){
       return;
     }
 
-    screen = roomData.status === 'lobby' ? 'lobby'
-      : roomData.status === 'playing' ? 'playing'
+    screen = (
+      roomData.status === 'playing' ||
+      roomData.status === 'roundEnd'
+    ) ? 'playing'
       : roomData.status === 'finished' ? 'finished'
       : 'lobby';
 
@@ -134,7 +132,14 @@ function attachRoomListener(){
     showMessage('No se pudo leer la sala: ' + err.message);
   });
 
-  timer = setInterval(checkTurnTimeout, 350);
+  // Todos los celulares actualizan el reloj visual.
+  // Solamente el anfitrión controla los vencimientos.
+  timer = setInterval(() => {
+    if(screen === 'playing'){
+      render();
+      checkTurnTimeout();
+    }
+  }, 250);
 }
 
 async function createRoom(){
@@ -147,6 +152,7 @@ async function createRoom(){
     await ensureAuth();
 
     const settings = getLocalSettings();
+    settings.seconds = selectedSeconds;
 
     let code;
     let created = false;
@@ -222,8 +228,6 @@ async function joinRoom(){
     await ensureAuth();
 
     const r = ref(db, `rooms/${code}`);
-
-    // Comprobamos que la sala exista y siga abierta.
     const roomSnapshot = await get(r);
     const existingRoom = roomSnapshot.val();
 
@@ -235,21 +239,17 @@ async function joinRoom(){
       throw new Error('La partida ya empezó o terminó.');
     }
 
-    // La transacción se hace únicamente sobre la lista de jugadores.
-    // Así evitamos modificar toda la sala para incorporar a alguien.
     const playersRef = ref(db, `rooms/${code}/players`);
 
     const result = await runTransaction(playersRef, current => {
       current = current || {};
 
-      // Si el usuario ya estaba en la sala, reconectarlo.
       if(current[uid]){
         current[uid].connected = true;
         current[uid].name = playerName;
         return current;
       }
 
-      // Máximo de 8 jugadores.
       if(Object.keys(current).length >= 8){
         return;
       }
@@ -265,7 +265,6 @@ async function joinRoom(){
       };
 
       return current;
-
     }, { applyLocally: false });
 
     if(!result.committed){
@@ -273,18 +272,13 @@ async function joinRoom(){
       const players = latest.val() || {};
 
       if(Object.keys(players).length >= 8){
-        throw new Error('La sala está completa. El máximo es de 8 jugadores.');
+        throw new Error('La sala está completa. Máximo 8 jugadores.');
       }
 
-      throw new Error(
-        'Firebase no confirmó el ingreso. Revisá los permisos de escritura de la base de datos.'
-      );
+      throw new Error('Firebase no confirmó el ingreso.');
     }
 
-    // Verificamos que nuestro UID haya quedado guardado.
-    const savedPlayer = result.snapshot.val()?.[uid];
-
-    if(!savedPlayer){
+    if(!result.snapshot.val()?.[uid]){
       throw new Error('Firebase no guardó tu jugador en la sala.');
     }
 
@@ -298,22 +292,18 @@ async function joinRoom(){
 
     await update(
       ref(db, `rooms/${code}/players/${uid}`),
-      {
-        connected: true,
-        name: playerName
-      }
+      { connected: true, name: playerName }
     );
 
     attachRoomListener();
 
   }catch(e){
-    console.error('Error al ingresar a la sala:', e);
+    console.error('Error al ingresar:', e);
 
     let message = e.message || 'Error desconocido.';
 
-    if(e.code === 'PERMISSION_DENIED' ||
-       String(message).toLowerCase().includes('permission')){
-      message = 'Firebase rechazó la escritura. Hay que revisar las reglas de la base de datos.';
+    if(e.code === 'PERMISSION_DENIED'){
+      message = 'Firebase rechazó la escritura. Revisá las reglas.';
     }
 
     showMessage('No se pudo entrar: ' + message);
@@ -346,17 +336,17 @@ async function startOnlineGame(){
   }
 
   const s = roomData.settings || getLocalSettings();
-  const first = ids[0];
+  const seconds = Number(s.seconds) || 10;
 
   const game = {
     round: 1,
     turnIndex: 0,
-    currentUid: first,
+    currentUid: ids[0],
     turnId: 1,
     used: [],
     category: s.categories[Math.floor(Math.random() * s.categories.length)],
-    deadline: Date.now() + Number(s.seconds || 10) * 1000,
-    seconds: Number(s.seconds || 10),
+    deadline: Date.now() + seconds * 1000,
+    seconds,
     gameType: s.gameType || 'clasico',
     order: ids,
     players: {},
@@ -395,7 +385,7 @@ async function advanceLetter(letter){
         !g ||
         g.status !== 'playing' ||
         g.currentUid !== uid ||
-        g.deadline < Date.now() ||
+        g.deadline <= Date.now() ||
         (g.used || []).includes(letter)
       ){
         return;
@@ -414,7 +404,7 @@ async function advanceLetter(letter){
       const idx = active.indexOf(uid);
       const next = active[(idx + 1) % active.length];
 
-      if((g.used || []).length >= letters.length){
+      if(g.used.length >= letters.length){
         g.used = [];
       }
 
@@ -433,6 +423,7 @@ async function advanceLetter(letter){
   }
 }
 
+// IMPORTANTE: solamente el anfitrión procesa los vencimientos.
 async function checkTurnTimeout(){
   const g = roomData?.game;
 
@@ -440,7 +431,8 @@ async function checkTurnTimeout(){
     !g ||
     g.status !== 'playing' ||
     !g.deadline ||
-    Date.now() < g.deadline
+    Date.now() < g.deadline ||
+    roomData?.hostUid !== uid
   ){
     return;
   }
@@ -448,59 +440,66 @@ async function checkTurnTimeout(){
   const turnId = g.turnId;
   const expiredUid = g.currentUid;
 
-  await runTransaction(
-    ref(db, `rooms/${roomCode}/game`),
-    current => {
-      if(
-        !current ||
-        current.status !== 'playing' ||
-        current.turnId !== turnId ||
-        current.currentUid !== expiredUid ||
-        Date.now() < current.deadline
-      ){
-        return;
-      }
-
-      if(current.players?.[expiredUid]){
-        current.players[expiredUid].eliminated = true;
-      }
-
-      const active = activePlayers(current);
-
-      current.message =
-        `${current.players?.[expiredUid]?.name || 'Un jugador'} se quedó sin tiempo.`;
-
-      if(active.length <= 1){
-        current.status = 'roundEnd';
-        current.winnerUid = active[0] || null;
-
-        if(active[0]){
-          current.players[active[0]].wins =
-            (current.players[active[0]].wins || 0) + 1;
+  try{
+    await runTransaction(
+      ref(db, `rooms/${roomCode}/game`),
+      current => {
+        // Volvemos a verificar el turno y el tiempo dentro
+        // de la transacción para evitar vencimientos duplicados.
+        if(
+          !current ||
+          current.status !== 'playing' ||
+          current.turnId !== turnId ||
+          current.currentUid !== expiredUid ||
+          Date.now() < current.deadline
+        ){
+          return;
         }
 
-      }else{
-        const oldIndex = current.order.indexOf(expiredUid);
-        let next = null;
+        if(current.players?.[expiredUid]){
+          current.players[expiredUid].eliminated = true;
+        }
 
-        for(let i = 1; i <= current.order.length; i++){
-          const candidate =
-            current.order[(oldIndex + i) % current.order.length];
+        const active = activePlayers(current);
 
-          if(active.includes(candidate)){
-            next = candidate;
-            break;
+        current.message =
+          `${current.players?.[expiredUid]?.name || 'Un jugador'} se quedó sin tiempo.`;
+
+        if(active.length <= 1){
+          current.status = 'roundEnd';
+          current.winnerUid = active[0] || null;
+
+          if(active[0]){
+            current.players[active[0]].wins =
+              (current.players[active[0]].wins || 0) + 1;
           }
+
+        }else{
+          const oldIndex = current.order.indexOf(expiredUid);
+          let next = null;
+
+          for(let i = 1; i <= current.order.length; i++){
+            const candidate =
+              current.order[(oldIndex + i) % current.order.length];
+
+            if(active.includes(candidate)){
+              next = candidate;
+              break;
+            }
+          }
+
+          current.currentUid = next;
+          current.turnId = (current.turnId || 0) + 1;
+          current.deadline = Date.now() + current.seconds * 1000;
         }
 
-        current.currentUid = next;
-        current.turnId = (current.turnId || 0) + 1;
-        current.deadline = Date.now() + current.seconds * 1000;
+        return current;
       }
+    );
 
-      return current;
-    }
-  );
+  }catch(e){
+    console.error('Error al controlar el tiempo:', e);
+  }
 }
 
 async function nextOnlineRound(){
@@ -516,9 +515,7 @@ async function nextOnlineRound(){
   const ids = g.order.filter(id => roomData.players?.[id]);
   const round = (g.round || 1) + 1;
   const categories = roomData.settings?.categories || defaultCategories;
-
-  const category =
-    categories[Math.floor(Math.random() * categories.length)];
+  const category = categories[Math.floor(Math.random() * categories.length)];
 
   await update(ref(db, `rooms/${roomCode}/game`), {
     round,
@@ -571,6 +568,15 @@ function render(){
         <label>Tu nombre</label>
         <input id="online-name" maxlength="14"
           value="${esc(playerName)}" placeholder="Tu nombre">
+
+        <label for="online-seconds">Duración de cada turno</label>
+        <select id="online-seconds" style="width:100%;margin:8px 0 14px;padding:12px">
+          ${availableTimes.map(t => `
+            <option value="${t}" ${selectedSeconds === t ? 'selected' : ''}>
+              ${t} segundos
+            </option>
+          `).join('')}
+        </select>
 
         <button class="big" id="online-create" ${busy ? 'disabled' : ''}>
           Crear sala
@@ -765,20 +771,18 @@ function attach(){
     if(!b) return;
 
     if(b.id === 'online-open'){
-      // Guardamos el menú principal antes de mostrar la pantalla online.
       mainMenuHTML = app.innerHTML;
-
+      selectedSeconds = getLocalSettings().seconds;
       screen = 'menu';
       localMessage = '';
-
       render();
 
     }else if(b.id === 'online-exit'){
-      // Restauramos el menú principal original.
       restoreMainMenu();
 
     }else if(b.id === 'online-create'){
       playerName = ($('#online-name')?.value || '').trim() || 'Jugador';
+      selectedSeconds = Number($('#online-seconds')?.value) || 10;
       await createRoom();
 
     }else if(b.id === 'online-join'){

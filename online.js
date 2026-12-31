@@ -183,14 +183,14 @@ async function createRoom() {
           return {
             hostUid: uid,
             status: 'lobby',
-            createdAt: serverNow(),
+            createdAt: Date.now(),
             settings,
             players: {
               [uid]: {
                 uid,
                 name: playerName,
                 connected: true,
-                joinedAt: serverNow(),
+                joinedAt: Date.now(),
                 points: 0,
                 wins: 0,
                 eliminated: false
@@ -246,6 +246,7 @@ async function joinRoom() {
 
     const r = ref(db, `rooms/${code}`);
 
+    // Se conserva la comprobación previa de la versión que funcionaba.
     const roomSnapshot = await get(r);
     const existingRoom = roomSnapshot.val();
 
@@ -274,7 +275,7 @@ async function joinRoom() {
         uid,
         name: playerName,
         connected: true,
-        joinedAt: serverNow(),
+        joinedAt: Date.now(),
         points: 0,
         wins: 0,
         eliminated: false

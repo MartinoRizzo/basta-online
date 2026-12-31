@@ -482,62 +482,87 @@ async function startOnlineGame(){
 async function advanceLetter(letter){
   if(!roomData?.game || busy) return;
 
+  const gameAtClick = roomData.game;
+  if(
+    gameAtClick.status !== 'playing' ||
+    gameAtClick.currentUid !== uid ||
+    gameAtClick.players?.[uid]?.eliminated ||
+    (gameAtClick.used || []).includes(letter)
+  ){
+    return;
+  }
+
   busy = true;
+  localMessage = '';
+  render();
 
   try{
     await ensureAuth();
 
     const gref = ref(db, `rooms/${roomCode}/game`);
-    const nowAtClick = serverNow();
+    const expectedTurnId = gameAtClick.turnId;
 
     const result = await runTransaction(gref, g => {
+      if(!g) return;
+
+      const deadline = Number(g.deadline);
+      const now = serverNow();
+
       if(
-        !g ||
         g.status !== 'playing' ||
         g.currentUid !== uid ||
+        g.turnId !== expectedTurnId ||
         g.players?.[uid]?.eliminated ||
-        !Number(g.deadline) ||
-        nowAtClick > Number(g.deadline) + TURN_GRACE_MS ||
+        !deadline ||
+        now > deadline + TURN_GRACE_MS ||
         (g.used || []).includes(letter)
       ){
         return;
       }
 
-      g.used = [...(g.used || []), letter];
+      const used = Array.isArray(g.used) ? [...g.used] : [];
+      used.push(letter);
+
+      const players = { ...(g.players || {}) };
+      const me = { ...(players[uid] || {}) };
 
       if(g.gameType === 'puntos'){
-        g.players[uid].points = (g.players[uid].points || 0) + 1;
+        me.points = (Number(me.points) || 0) + 1;
       }
+      players[uid] = me;
 
-      const active = activePlayers(g);
-      if(!active.length) return g;
+      const active = (g.order || []).filter(id =>
+        players[id] && !players[id].eliminated
+      );
+      if(!active.length) return;
 
       const idx = active.indexOf(uid);
-      const next = active[(idx + 1) % active.length];
+      const next = active[(idx >= 0 ? idx + 1 : 0) % active.length];
 
-      if(g.used.length >= letters.length){
-        g.used = [];
-      }
-
+      const nextUsed = used.length >= letters.length ? [] : used;
       const seconds = getTurnSeconds(g);
-      const nextDeadline = serverNow() + seconds * 1000;
 
-      g.currentUid = next;
-      g.turnId = (g.turnId || 0) + 1;
-      g.seconds = seconds;
-      g.deadline = nextDeadline;
-      g.message = `${g.players[uid].name} eligió ${letter}.`;
-
-      return g;
+      return {
+        ...g,
+        used: nextUsed,
+        players,
+        currentUid: next,
+        turnId: (Number(g.turnId) || 0) + 1,
+        seconds,
+        deadline: now + seconds * 1000,
+        message: `${me.name || 'Jugador'} eligió ${letter}.`
+      };
     }, { applyLocally: false });
 
     if(!result.committed){
-      localMessage = 'No se pudo elegir esa letra. Puede que el turno haya terminado.';
+      localMessage = 'No se pudo registrar la letra (cambió el turno o venció el tiempo).';
     }
   }catch(e){
-    showMessage('No se pudo registrar la letra: ' + e.message);
+    localMessage = 'No se pudo registrar la letra: ' + e.message;
   }finally{
     busy = false;
+    render();
+    updateCountdown();
   }
 }
 
@@ -641,6 +666,7 @@ async function nextOnlineRound(){
   ) return;
 
   busy = true;
+  render();
 
   try{
     await ensureAuth();
@@ -695,6 +721,7 @@ async function nextOnlineRound(){
     showMessage('Error al iniciar la ronda: ' + e.message);
   }finally{
     busy = false;
+    render();
   }
 }
 
@@ -903,6 +930,7 @@ function render(){
       ` : ''}
 
       ${g.message ? `<div class="notice">${esc(g.message)}</div>` : ''}
+      ${localMessage ? `<div class="notice">${esc(localMessage)}</div>` : ''}
     `;
   }
 }
